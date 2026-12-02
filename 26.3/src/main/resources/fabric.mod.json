@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "spearmace",
+  "version": "${version}",
+  "name": "Spear Mace Helper",
+  "description": "Hold food and left click to lunge (spear swap). Auto-swap to mace when falling onto a target. Axe hit then auto-switch to sword.",
+  "authors": ["Shyam"],
+  "license": "MIT",
+  "icon": "assets/spearmace/icon.png",
+  "environment": "client",
+  "entrypoints": { "client": ["com.example.spearmace.SpearMaceClient"] },
+  "depends": {
+    "fabricloader": ">=0.18.0",
+    "minecraft": "~26.3",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}

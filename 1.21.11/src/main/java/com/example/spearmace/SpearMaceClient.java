@@ -30,7 +30,9 @@ public class SpearMaceClient implements ClientModInitializer {
     private static boolean attackWasDown = false;
     private static int foodCountdown = -1;
     private static boolean pendingLunge = false;
-    private static int swordCountdown = -1; // NEW: axe -> sword
+    private static int swordCountdown = -1;
+    // 0 = idle, 1 = swap to mace, 2 = swing mace
+    private static int comboStep = 0;
 
     @Override
     public void onInitializeClient() {
@@ -45,6 +47,10 @@ public class SpearMaceClient implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(SpearMaceClient::tick);
     }
 
+    private static void clickAttack(Minecraft mc) {
+        KeyMapping.click(InputConstants.getKey(mc.options.keyAttack.saveString()));
+    }
+
     private static void startTick(Minecraft mc) {
         LocalPlayer player = mc.player;
         if (player == null || mc.level == null || mc.screen != null) {
@@ -52,16 +58,33 @@ public class SpearMaceClient implements ClientModInitializer {
             foodCountdown = -1;
             pendingLunge = false;
             swordCountdown = -1;
+            comboStep = 0;
             return;
         }
 
-        // Second half of the G-key lunge: send the click one tick after swapping
-        if (pendingLunge) {
-            pendingLunge = false;
-            KeyMapping.click(InputConstants.getKey(mc.options.keyAttack.saveString()));
+        // Axe combo steps run BEFORE click detection, so the axe hit
+        // always lands first and the mace steps happen on later ticks.
+        if (comboStep == 1) {
+            int mace = findHotbar(player, true);
+            if (mace >= 0) {
+                player.getInventory().setSelectedSlot(mace);
+                returnSlot = -1;
+                comboStep = 2;
+            } else {
+                comboStep = 0;
+                swordCountdown = 2;
+            }
+        } else if (comboStep == 2) {
+            clickAttack(mc);
+            comboStep = 0;
+            swordCountdown = 2;
         }
 
-        // G key: swap to spear, click, then back to food
+        if (pendingLunge) {
+            pendingLunge = false;
+            clickAttack(mc);
+        }
+
         while (lungeKey.consumeClick()) {
             if (!enabled) continue;
             int spear = findHotbar(player, false);
@@ -74,29 +97,28 @@ public class SpearMaceClient implements ClientModInitializer {
         }
 
         boolean attackDown = mc.options.keyAttack.isDown();
-        if (enabled && attackDown && !attackWasDown) {
+        if (enabled && attackDown && !attackWasDown && comboStep == 0) {
             ItemStack held = player.getMainHandItem();
             boolean target = targetInCrosshair(mc, player);
-            boolean fallingOnTarget = isFalling(player) && target;
+            boolean falling = isFalling(player);
 
-            if (!fallingOnTarget) {
-                if (isFood(held)) {
-                    // FIX: lunge ONLY when food is in the main hand
-                    int spear = findHotbar(player, false);
-                    if (spear >= 0) {
-                        player.getInventory().setSelectedSlot(spear);
-                        returnSlot = -1;
-                        foodCountdown = LUNGE_HOLD_TICKS;
-                    }
-                } else if (isAxe(held) && target) {
-                    // NEW: axe hit lands this tick, switch to sword shortly after
-                    swordCountdown = 2;
+            if (isAxe(held) && target) {
+                if (falling) {
+                    comboStep = 1;      // axe stun -> mace slam -> sword
+                } else {
+                    swordCountdown = 2; // axe hit -> sword
+                }
+            } else if (isFood(held) && !(falling && target)) {
+                int spear = findHotbar(player, false);
+                if (spear >= 0) {
+                    player.getInventory().setSelectedSlot(spear);
+                    returnSlot = -1;
+                    foodCountdown = LUNGE_HOLD_TICKS;
                 }
             }
         }
         attackWasDown = attackDown;
 
-        // Swap back to food after the lunge
         if (foodCountdown > 0) {
             foodCountdown--;
         } else if (foodCountdown == 0) {
@@ -105,7 +127,6 @@ public class SpearMaceClient implements ClientModInitializer {
             foodCountdown = -1;
         }
 
-        // Swap to sword after the axe hit
         if (swordCountdown > 0) {
             swordCountdown--;
         } else if (swordCountdown == 0) {
@@ -129,8 +150,11 @@ public class SpearMaceClient implements ClientModInitializer {
         }
         if (!enabled) return;
 
-        // Falling onto a target: swap to mace, remember where we were
-        if (isFalling(player) && targetInCrosshair(mc, player) && !isMace(player.getMainHandItem())) {
+        // Auto-swap to mace when falling onto a target, but NOT while an axe
+        // is in hand or the axe combo is running (the combo does its own swap)
+        ItemStack held = player.getMainHandItem();
+        if (comboStep == 0 && !isAxe(held)
+                && isFalling(player) && targetInCrosshair(mc, player) && !isMace(held)) {
             int mace = findHotbar(player, true);
             if (mace >= 0) {
                 if (returnSlot < 0) returnSlot = player.getInventory().getSelectedSlot();
@@ -138,7 +162,6 @@ public class SpearMaceClient implements ClientModInitializer {
             }
         }
 
-        // Landed: go back to the previous slot
         if (returnSlot >= 0 && player.onGround()) {
             player.getInventory().setSelectedSlot(returnSlot);
             returnSlot = -1;
@@ -158,11 +181,8 @@ public class SpearMaceClient implements ClientModInitializer {
     }
 
     private static boolean isMace(ItemStack s) { return s.is(Items.MACE); }
-
     private static boolean isSpear(ItemStack s) { return pathOf(s).endsWith("_spear"); }
-
     private static boolean isAxe(ItemStack s) { return pathOf(s).endsWith("_axe"); }
-
     private static boolean isFood(ItemStack s) { return s.has(DataComponents.FOOD); }
 
     private static String pathOf(ItemStack s) {

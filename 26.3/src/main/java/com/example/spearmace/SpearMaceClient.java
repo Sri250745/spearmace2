@@ -16,11 +16,11 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
-import org.lwjgl.glfw.GLFW;
 
 public class SpearMaceClient implements ClientModInitializer {
     private static final double MIN_FALL = 1.5;
     private static final int LUNGE_HOLD_TICKS = 5;
+    private static final int KEY_G = 71;
 
     private static KeyMapping toggleKey;
     private static KeyMapping lungeKey;
@@ -30,16 +30,16 @@ public class SpearMaceClient implements ClientModInitializer {
     private static boolean attackWasDown = false;
     private static int foodCountdown = -1;
     private static boolean pendingLunge = false;
-    private static int swordCountdown = -1; // NEW: axe -> sword
+    private static int swordCountdown = -1;
 
     @Override
     public void onInitializeClient() {
         KeyMapping.Category category =
                 KeyMapping.Category.register(Identifier.fromNamespaceAndPath("spearmace", "main"));
         toggleKey = KeyMappingHelper.registerKeyMapping(
-                new KeyMapping("key.spearmace.toggle", InputConstants.Type.KEYSYM, -1, category));
+                new KeyMapping("key.spearmace.toggle", -1, category));
         lungeKey = KeyMappingHelper.registerKeyMapping(
-                new KeyMapping("key.spearmace.spear", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_G, category));
+                new KeyMapping("key.spearmace.spear", KEY_G, category));
 
         ClientTickEvents.START_CLIENT_TICK.register(SpearMaceClient::startTick);
         ClientTickEvents.END_CLIENT_TICK.register(SpearMaceClient::tick);
@@ -47,7 +47,7 @@ public class SpearMaceClient implements ClientModInitializer {
 
     private static void startTick(Minecraft mc) {
         LocalPlayer player = mc.player;
-        if (player == null || mc.level == null || mc.screen != null) {
+        if (player == null || mc.level == null) {
             attackWasDown = false;
             foodCountdown = -1;
             pendingLunge = false;
@@ -55,13 +55,11 @@ public class SpearMaceClient implements ClientModInitializer {
             return;
         }
 
-        // Second half of the G-key lunge: send the click one tick after swapping
         if (pendingLunge) {
             pendingLunge = false;
             KeyMapping.click(InputConstants.getKey(mc.options.keyAttack.saveString()));
         }
 
-        // G key: swap to spear, click, then back to food
         while (lungeKey.consumeClick()) {
             if (!enabled) continue;
             int spear = findHotbar(player, false);
@@ -81,7 +79,6 @@ public class SpearMaceClient implements ClientModInitializer {
 
             if (!fallingOnTarget) {
                 if (isFood(held)) {
-                    // FIX: lunge ONLY when food is in the main hand
                     int spear = findHotbar(player, false);
                     if (spear >= 0) {
                         player.getInventory().setSelectedSlot(spear);
@@ -89,14 +86,12 @@ public class SpearMaceClient implements ClientModInitializer {
                         foodCountdown = LUNGE_HOLD_TICKS;
                     }
                 } else if (isAxe(held) && target) {
-                    // NEW: axe hit lands this tick, switch to sword shortly after
                     swordCountdown = 2;
                 }
             }
         }
         attackWasDown = attackDown;
 
-        // Swap back to food after the lunge
         if (foodCountdown > 0) {
             foodCountdown--;
         } else if (foodCountdown == 0) {
@@ -105,7 +100,6 @@ public class SpearMaceClient implements ClientModInitializer {
             foodCountdown = -1;
         }
 
-        // Swap to sword after the axe hit
         if (swordCountdown > 0) {
             swordCountdown--;
         } else if (swordCountdown == 0) {
@@ -124,12 +118,11 @@ public class SpearMaceClient implements ClientModInitializer {
 
         while (toggleKey.consumeClick()) {
             enabled = !enabled;
-            player.displayClientMessage(
-                    Component.literal("Spear/Mace auto-swap: " + (enabled ? "ON" : "OFF")), true);
+            mc.gui.setOverlayMessage(
+                    Component.literal("Spear/Mace auto-swap: " + (enabled ? "ON" : "OFF")), false);
         }
         if (!enabled) return;
 
-        // Falling onto a target: swap to mace, remember where we were
         if (isFalling(player) && targetInCrosshair(mc, player) && !isMace(player.getMainHandItem())) {
             int mace = findHotbar(player, true);
             if (mace >= 0) {
@@ -138,7 +131,6 @@ public class SpearMaceClient implements ClientModInitializer {
             }
         }
 
-        // Landed: go back to the previous slot
         if (returnSlot >= 0 && player.onGround()) {
             player.getInventory().setSelectedSlot(returnSlot);
             returnSlot = -1;
@@ -158,11 +150,8 @@ public class SpearMaceClient implements ClientModInitializer {
     }
 
     private static boolean isMace(ItemStack s) { return s.is(Items.MACE); }
-
     private static boolean isSpear(ItemStack s) { return pathOf(s).endsWith("_spear"); }
-
     private static boolean isAxe(ItemStack s) { return pathOf(s).endsWith("_axe"); }
-
     private static boolean isFood(ItemStack s) { return s.has(DataComponents.FOOD); }
 
     private static String pathOf(ItemStack s) {

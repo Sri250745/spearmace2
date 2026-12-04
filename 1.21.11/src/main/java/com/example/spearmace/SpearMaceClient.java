@@ -1,4 +1,4 @@
-\package com.example.spearmace;
+package com.example.spearmace;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;

@@ -1,4 +1,4 @@
-package com.example.spearmace;
+\package com.example.spearmace;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
@@ -21,6 +21,9 @@ import org.lwjgl.glfw.GLFW;
 public class SpearMaceClient implements ClientModInitializer {
     private static final double MIN_FALL = 1.5;
     private static final int LUNGE_HOLD_TICKS = 5;
+    // Ticks to wait after the axe hit before the mace swings (20 ticks = 1 second).
+    // Targets ignore weaker damage for ~10 ticks after a hit, so keep this at 11 or more.
+    private static final int MACE_DELAY_TICKS = 11;
 
     private static KeyMapping toggleKey;
     private static KeyMapping lungeKey;
@@ -31,8 +34,7 @@ public class SpearMaceClient implements ClientModInitializer {
     private static int foodCountdown = -1;
     private static boolean pendingLunge = false;
     private static int swordCountdown = -1;
-    // 0 = idle, 1 = swap to mace, 2 = swing mace
-    private static int comboStep = 0;
+    private static int comboTicks = -1; // countdown to the mace swing after an axe hit
 
     @Override
     public void onInitializeClient() {
@@ -58,26 +60,24 @@ public class SpearMaceClient implements ClientModInitializer {
             foodCountdown = -1;
             pendingLunge = false;
             swordCountdown = -1;
-            comboStep = 0;
+            comboTicks = -1;
             return;
         }
 
-        // Axe combo steps run BEFORE click detection, so the axe hit
-        // always lands first and the mace steps happen on later ticks.
-        if (comboStep == 1) {
+        // Axe combo: after the delay, swap to mace and swing in the same tick
+        if (comboTicks > 0) {
+            comboTicks--;
+        } else if (comboTicks == 0) {
+            comboTicks = -1;
             int mace = findHotbar(player, true);
             if (mace >= 0) {
                 player.getInventory().setSelectedSlot(mace);
                 returnSlot = -1;
-                comboStep = 2;
+                clickAttack(mc);
+                swordCountdown = 3;
             } else {
-                comboStep = 0;
                 swordCountdown = 2;
             }
-        } else if (comboStep == 2) {
-            clickAttack(mc);
-            comboStep = 0;
-            swordCountdown = 2;
         }
 
         if (pendingLunge) {
@@ -97,16 +97,16 @@ public class SpearMaceClient implements ClientModInitializer {
         }
 
         boolean attackDown = mc.options.keyAttack.isDown();
-        if (enabled && attackDown && !attackWasDown && comboStep == 0) {
+        if (enabled && attackDown && !attackWasDown && comboTicks < 0) {
             ItemStack held = player.getMainHandItem();
             boolean target = targetInCrosshair(mc, player);
             boolean falling = isFalling(player);
 
             if (isAxe(held) && target) {
                 if (falling) {
-                    comboStep = 1;      // axe stun -> mace slam -> sword
+                    comboTicks = MACE_DELAY_TICKS; // axe stun -> (wait) -> mace -> sword
                 } else {
-                    swordCountdown = 2; // axe hit -> sword
+                    swordCountdown = 2;            // axe hit -> sword
                 }
             } else if (isFood(held) && !(falling && target)) {
                 int spear = findHotbar(player, false);
@@ -150,10 +150,9 @@ public class SpearMaceClient implements ClientModInitializer {
         }
         if (!enabled) return;
 
-        // Auto-swap to mace when falling onto a target, but NOT while an axe
-        // is in hand or the axe combo is running (the combo does its own swap)
+        // Auto-swap to mace when falling onto a target (skipped with an axe in hand)
         ItemStack held = player.getMainHandItem();
-        if (comboStep == 0 && !isAxe(held)
+        if (comboTicks < 0 && !isAxe(held)
                 && isFalling(player) && targetInCrosshair(mc, player) && !isMace(held)) {
             int mace = findHotbar(player, true);
             if (mace >= 0) {
